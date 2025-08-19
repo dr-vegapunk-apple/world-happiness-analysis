@@ -59,7 +59,7 @@ library(kableExtra)
 
 ```{r happiness data}
 # Read in the data
-world_happiness_data = read.csv("~/pstat100/final_project/data/world_happiness/whr-2023.csv")
+world_happiness_data = read.csv("data/whr-2023.csv")
 
 # Look at the first several observations, to better understand it
 head(world_happiness_data, n = 15)
@@ -70,7 +70,7 @@ head(world_happiness_data, n = 15)
 # In order to do this, I'll need to look at some alternative datasets that look at health expenditure for countries around the world
 
 # World Bank Group dataset on health expenditure around the world
-health_exp_data = read.csv("~/pstat100/final_project/data/world_happiness/Health_Expenditure_Data.csv", skip = 4) # skip the first four lines since the actual dataframe starts in the fourth row
+health_exp_data = read.csv("data/Health_Expenditure_Data.csv", skip = 4) # skip the first four lines since the actual dataframe starts in the fourth row
 
 # Drop empty columns (1960-1999)
 health_exp_data = health_exp_data[, -(5:44)]
