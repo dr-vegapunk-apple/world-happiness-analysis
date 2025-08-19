@@ -1,0 +1,500 @@
+---
+title: "Final Project - PSTAT 100"
+author: "Rowan King"
+format: pdf
+html-math-method: mathjax
+---
+
+```{r package installation,include=FALSE}
+knitr::opts_chunk$set(
+  include = FALSE
+)
+
+
+
+if (!requireNamespace("tidyverse", quietly = TRUE)) {
+  install.packages("tidyverse", dependencies = TRUE)
+}
+
+if (!requireNamespace("ggplot2", quietly = TRUE)) {
+  install.packages("ggplot2", dependencies = TRUE)
+}
+
+if (!requireNamespace("ggthemes", quietly = TRUE)) {
+  install.packages("ggthemes", dependencies = TRUE)
+}
+
+if (!requireNamespace("RColorBrewer", quietly = TRUE)) {
+  install.packages("RColorBrewer", dependencies = TRUE)
+}
+
+if (!requireNamespace("maps", quietly = TRUE)) {
+  install.packages("maps", dependencies = TRUE)
+}
+
+if (!requireNamespace("patchwork", quietly = TRUE)) {
+  install.packages("patchwork", dependencies = TRUE)
+}
+
+if (!requireNamespace("broom", quietly = TRUE)) {
+  install.packages("broom", dependencies = TRUE)
+}
+
+if (!requireNamespace("kableExtra", quietly = TRUE)) {
+  install.packages("kableExtra", dependencies = TRUE)
+}
+```
+
+
+```{r library,message=FALSE}
+# Install helpful packages
+library(tidyverse)
+library(RColorBrewer)
+library(maps)
+library(patchwork)
+library(broom)
+library(scales)
+library(kableExtra)
+```
+
+```{r happiness data}
+# Read in the data
+world_happiness_data = read.csv("~/pstat100/final_project/data/world_happiness/whr-2023.csv")
+
+# Look at the first several observations, to better understand it
+head(world_happiness_data, n = 15)
+```
+
+```{r health data}
+# An interesting question might be to look at how pre-COVID health expenditure affected post-COVID happiness and government perception, and if specific countries excelled at this
+# In order to do this, I'll need to look at some alternative datasets that look at health expenditure for countries around the world
+
+# World Bank Group dataset on health expenditure around the world
+health_exp_data = read.csv("~/pstat100/final_project/data/world_happiness/Health_Expenditure_Data.csv", skip = 4) # skip the first four lines since the actual dataframe starts in the fourth row
+
+# Drop empty columns (1960-1999)
+health_exp_data = health_exp_data[, -(5:44)]
+
+# For my question, I mainly want to see the time frame right before the pandemic hit, so a reasonable range might be five years before. Therefore, I'll average the expenditure between 2014-2019 (but also keep 2019 as a comparison)
+health_exp_data_avg = health_exp_data %>% 
+  mutate(pre_covid_avg_exp = rowMeans(select(., `X2015`:`X2019`))) %>% 
+  select(`Country.Name`, `X2019`, `pre_covid_avg_exp`) %>% 
+  rename(health_exp_2019 = `X2019`,
+         Country.name = Country.Name)
+
+# Now that the data has been simplified for the purposes of the question, we can start to modify the WHR in order to merge the two together
+```
+
+```{r data merge}
+# Since we are only looking at post-COVID (2022) happiness, we can simplify the WHR to only include this year for the countries
+whr_post_covid = world_happiness_data %>% 
+  filter(year >= 2022) %>% 
+  group_by(Country.name)
+
+# Let's check to see if there are any countries that were in our happiness report that weren't mentioned in the health data
+setdiff(whr_post_covid$Country.name, health_exp_data_avg$Country.name)
+
+# We see that there are 13 countries that were missed, so let's recode these values in the health data
+health_exp_data_avg = health_exp_data_avg %>% 
+  mutate(Country.name = recode(Country.name,
+                               "Congo, Rep." = "Congo (Brazzaville)",
+                               "Congo, Dem. Rep." = "Congo (Kinshasa)",
+                               "Egypt, Arab Rep." = "Egypt",
+                               "Gambia, The" = "Gambia",
+                               "Iran, Islamic Rep." = "Iran",
+                               "Cote d'Ivoire" = "Ivory Coast",
+                               "Kyrgyz Republic" = "Kyrgyzstan",
+                               "Russian Federation" = "Russia",
+                               "Korea, Rep." = "South Korea",
+                               "West Bank and Gaza" = "State of Palestine",
+                               "Taiwan" = "Taiwan Province of China",
+                               "Venezuela, RB" = "Venezuela",
+                               "Viet Nam" = "Vietnam"))
+
+# Now that the data has been simplified we can merge the datasets on country name
+whr_health_exp_data = left_join(whr_post_covid, health_exp_data_avg, by = "Country.name")
+
+# Drop the year column (only have information on 2022 so redundant at the moment), remove any countries that don't have Log.GDP, expenditure, or corruption information, and reorder and rename the variables
+whr_health_exp_data_clean = whr_health_exp_data %>% 
+  select(-year) %>% 
+  filter(!is.na(Log.GDP.per.capita),
+         !is.na(pre_covid_avg_exp), 
+         !is.na(health_exp_2019), 
+         !is.na(Perceptions.of.corruption)) %>% 
+  select(Country.name, Life.Ladder, Log.GDP.per.capita, pre_covid_avg_exp, health_exp_2019, Perceptions.of.corruption, everything()) %>% 
+  mutate(pre_covid_avg_exp = (pre_covid_avg_exp / 100),
+         health_exp_2019 = (health_exp_2019 / 100),
+         ) %>% 
+  rename(country_name = Country.name,
+         happiness_measure = Life.Ladder,
+         log_GDP_per_capita = Log.GDP.per.capita,
+         corruption_perception = Perceptions.of.corruption)
+
+```
+
+```{r regions}
+# It might be useful to look at the areas as regions for more broad trends or anomalies
+whr_health_exp_data_final = whr_health_exp_data_clean %>% 
+  mutate(region = case_when(
+    country_name %in% c("Denmark", "Finland", "Iceland", "Norway", "Sweden") ~ "Scandinavia",
+    country_name %in% c("Benin", "Botswana", "Cameroon", "Chad", "Comoros", "Congo (Brazzaville)", 
+                        "Congo (Kinshasa)", "Egypt", "Ethiopia", "Gabon", "Gambia", "Ghana", 
+                        "Guinea", "Ivory Coast", "Kenya", "Liberia", "Madagascar", "Malawi", 
+                        "Mali", "Mauritania", "Mauritius", "Morocco", "Mozambique", "Namibia", 
+                        "Niger", "Senegal", "Sierra Leone", "Tanzania", "Togo", "Tunisia", 
+                        "Zimbabwe") ~ "Africa",
+    country_name %in% c("Canada", "Mexico", "United States") ~ "North America",
+    country_name %in% c("Argentina", "Bolivia", "Brazil", "Chile", "Colombia", "Costa Rica", 
+                        "Dominican Republic", "Ecuador", "El Salvador", "Guatemala", "Honduras", 
+                        "Jamaica", "Nicaragua", "Panama", "Paraguay", "Peru", "Uruguay", "Venezuela") ~ "South America",
+    country_name %in% c("Albania", "Austria", "Belgium", "Bulgaria", "Croatia", "Czechia", "Estonia", 
+                        "France", "Germany", "Greece", "Hungary", "Ireland", "Italy", "Kosovo", "Latvia", 
+                        "Lithuania", "Luxembourg", "Moldova", "Netherlands", "North Macedonia", "Poland", 
+                        "Portugal", "Romania", "Russia", "Slovenia", "Spain", "Switzerland", "Ukraine", 
+                        "United Kingdom") ~ "Europe",
+    country_name %in% c("Armenia", "Bangladesh", "Cambodia", "Georgia", "India", "Indonesia", "Japan", 
+                        "Kazakhstan", "Kyrgyzstan", "Mongolia", "Nepal", "South Korea", "Thailand", 
+                        "Uzbekistan", "Vietnam", "Taiwan Province of China") ~ "Asia",
+    country_name %in% c("Iran", "Israel", "Jordan", "Lebanon", "Saudi Arabia", "United Arab Emirates", 
+                        "State of Palestine") ~ "Middle East",
+    country_name %in% c("Australia", "New Zealand") ~ "Oceania",
+    # Fallback category
+    TRUE ~ "Other"
+  )) %>% 
+  select(country_name, region, happiness_measure, log_GDP_per_capita, pre_covid_avg_exp, health_exp_2019, corruption_perception)
+
+head(whr_health_exp_data_final)
+```
+
+```{r choropleth map}
+# Load up the map figure of the world
+world_map = map_data("world")
+
+# Set up a working dataframe for the map data, just so the final set stays the same
+whr_post_covid_map = whr_post_covid
+
+# See if there are any differences between the country names
+setdiff(whr_post_covid$Country.name, world_map$region)
+
+# Based on the setdiff results, change the names in world_map to match the country_name column
+world_map <- world_map %>%
+  mutate(region = recode(region,
+                         "Republic of Congo" = "Congo (Brazzaville)",
+                         "Democratic Republic of the Congo" = "Congo (Kinshasa)",
+                         "Czech Republic" = "Czechia",
+                         "Palestine" = "State of Palestine",
+                         "Taiwan" = "Taiwan Province of China",
+                         "UK" = "United Kingdom",
+                         "USA" = "United States"))
+
+# Join the data with the world map so that it can be plotted
+world_health_map <- left_join(world_map, whr_post_covid, by = c("region" = "Country.name"))
+
+# Set up the ggplot to then plot the world map
+happiness_map = ggplot(world_health_map, aes(x = long, y = lat, group = group, fill = Life.Ladder)) +
+  geom_polygon(color = "white") +
+  scale_fill_viridis_c(option = "magma", na.value = "#c6dbef") +
+  labs(
+    title = "Global Happiness Scores (2022)",
+    subtitle = "Happiness Levels Across Countries",
+    fill = "Happiness Score",
+    caption = "Note: Countries shaded in light blue indicate missing happiness scores for 2022 in the World Happiness Report."
+  ) +
+  theme_minimal() +
+  theme(
+    axis.text = element_blank(),
+    axis.ticks = element_blank(),
+    panel.grid = element_blank(),
+    plot.title = element_text(face = "bold", size = 18, hjust = 0.5),
+    plot.subtitle = element_text(size = 14, hjust = 0.5),
+    plot.caption = element_text(hjust = 0.5),
+    legend.position = "right"
+  ) +
+  labs(x = "",
+       y = "")
+
+# Save the plot for the report
+ggsave("happiness_map.png", width = 8, height = 6, dpi = 300)
+```
+
+```{r happiness and corruption scatterplot}
+# Plot the happiness measure vs. health expenditure
+health_happiness_plot = whr_health_exp_data_final %>% 
+  ggplot(aes(x = happiness_measure, y = pre_covid_avg_exp)) +
+  geom_point(aes(color = region), size = 2) +
+  geom_smooth(method = "lm", se = FALSE, color = "black") +
+  scale_color_brewer(palette = "Dark2") +
+  labs(x = "Happiness Measure",
+       y = "Pre-COVID Health Expenditure",
+       color = "Region") +
+  theme_minimal() +
+  theme(plot.title.position = "plot",
+        axis.title.x = element_text(vjust = 0, size = 10),
+        axis.title.y = element_text(vjust = 2, size = 10),
+        plot.title = element_text(vjust = 2, size = 11, hjust = 0.5),
+        plot.subtitle = element_text(vjust = 2, size = 9, hjust = 0.5),
+        legend.text = element_text(size = 12),
+        legend.title = element_text(size = 10),
+        legend.key.size = unit(0.5, "cm"))
+
+# Plot the corruption vs. health expenditure
+health_corruption_plot = whr_health_exp_data_final %>% 
+  ggplot(aes(x = corruption_perception, y = pre_covid_avg_exp)) +
+  geom_point(aes(color = region), size = 2) +
+  geom_smooth(method = "lm", se = FALSE, color = "black") +
+  scale_color_brewer(palette = "Dark2") +
+  labs(x = "Corruption Perception",
+       y = "Pre-COVID Health Expenditure",
+       color = "Region") +
+  theme_minimal() +
+  theme(plot.title.position = "plot",
+        axis.title.x = element_text(vjust = 0, size = 10),
+        axis.title.y = element_text(vjust = 2, size = 10),
+        plot.title = element_text(vjust = 2, size = 11, hjust = 0.5),
+        plot.subtitle = element_text(vjust = 2, size = 9, hjust = 0.5),
+        legend.text = element_text(size = 12),
+        legend.title = element_text(size = 10),
+        legend.key.size = unit(0.5, "cm"))
+
+# Combine both scatterplots and ensure that they share a legend and y-axis
+scatterplots = health_happiness_plot / health_corruption_plot + plot_layout(guides = "collect", axes = "collect_y") +
+  plot_annotation(
+    title = "Pre-COVID Health Expenditure Across Different Factors",
+    subtitle = "Health Expenditure from 2014-2019",
+    theme = theme(
+      plot.title = element_text(size = 16, hjust = 0.5),
+      plot.subtitle = element_text(size = 14, hjust = 0.5)
+    )
+  )
+
+scatterplots
+
+# Save the plot for the report
+ggsave("scatterplots.png", width = 8, height = 6, dpi = 300)
+```
+
+```{r outliers table}
+# Create a table for outliers for discussion
+outlier_table = whr_health_exp_data_final %>% 
+  arrange(desc(pre_covid_avg_exp)) %>% 
+  select(country_name, happiness_measure, pre_covid_avg_exp) %>% 
+  head(2) %>% 
+  kbl(booktabs = T) %>% 
+  kable_styling(position = "center")
+```
+
+
+```{r corruption boxplot}
+# Set up data for a boxplot by dividing into three categories that are approximately even (used chatGPT to find the points to where they would be about even)
+whr_health_exp_data_boxplot <- whr_health_exp_data_final %>%
+  mutate(health_exp_category = case_when(
+    pre_covid_avg_exp <= 0.0557 ~ "Low",
+    pre_covid_avg_exp > 0.0557 & pre_covid_avg_exp <= 0.0763 ~ "Medium",
+    pre_covid_avg_exp > 0.0763 ~ "High"
+  )) %>% 
+  mutate(health_exp_category = factor(health_exp_category, levels = c("Low", "Medium", "High")))
+
+# Create the boxplot
+corruption_boxplot = whr_health_exp_data_boxplot %>% 
+  ggplot(aes(x = health_exp_category, y = corruption_perception, fill = health_exp_category)) +
+  geom_boxplot(alpha = 0.7) +
+  labs(title = "Happiness by Health Expenditure Levels",
+       x = "Health Expenditure Category",
+       y = "Corruption Perception",
+       fill = "Health Expenditure Category") +
+  scale_fill_manual(values = c("Low" = "#E69F00", "Medium" = "#56B4E9", "High" = "#009E73")) +  # Custom colors
+  theme_minimal()
+
+corruption_boxplot
+
+# Save the plot to add in the text section
+ggsave("corruption_boxplot.png", width = 8, height = 6, dpi = 300)
+```
+```{r PCA of high expenditure category}
+# Look at all of the countries in the high category
+high_exp_outliers <- whr_health_exp_data_boxplot %>%
+  filter(health_exp_category == "High")
+
+# Prepare data for PCA
+high_cat_pca = high_exp_outliers %>% 
+  select(country_name, log_GDP_per_capita, happiness_measure, corruption_perception, pre_covid_avg_exp) %>%
+  drop_na() %>%
+  column_to_rownames(var = "country_name")
+
+# Run PCA and get rid of health categories since we can't look at categorical variable
+whr_pca = prcomp(high_cat_pca, center = TRUE, scale = TRUE)
+
+# Check and see how many components explains 75% variance
+pca_var = tibble(pc = 1:length(whr_pca$sdev),
+                  eval = whr_pca$sdev^2) %>%
+  mutate(var_explained = eval / sum(eval),
+         cum_var_explained = cumsum(var_explained))
+# Since two components explain about 80% of the variance, we'll just focus on those
+
+# Extract loadings (how much each variable contributes to PC1 & PC2)
+loadings = as.data.frame(whr_pca$rotation[, 1:2]) %>%
+  rownames_to_column(var = "Variable") %>%
+  mutate(Variable = as.factor(Variable))
+
+# Bar plot for PC1 loadings
+pc1_loadings <- ggplot(loadings, aes(x = reorder(Variable, PC1), y = PC1)) + 
+  geom_col(fill = "olivedrab", alpha = 0.5) +
+  coord_flip() + 
+  labs(title = "PC1 Loadings", x = "", y = "Loading Value")
+
+# Bar plot for PC2 loadings
+pc2_loadings <- ggplot(loadings, aes(x = reorder(Variable, PC2), y = PC2)) + 
+  geom_col(fill = "darkgreen", alpha = 0.5) +
+  coord_flip() +
+  labs(title = "PC2 Loadings", x = "", y = "Loading Value")
+
+# Combine PC1 and PC2 loadings plots
+pca_loadings = pc1_loadings / pc2_loadings
+
+ggsave("pca_loadings.png", width = 8, height = 6, dpi = 300)
+```
+
+
+# Introduction:
+
+Within this analysis, I utilized two main datasets:
+
+-   [World Happiness Report](https://worldhappiness.report/ed/2023/)
+
+-   [Health Expenditure (%)](https://data.worldbank.org/indicator/SH.XPD.CHEX.GD.ZS), World Bank Group
+
+The first dataset, The World Happiness Report, is an annual report on individual-based happiness across more than 100 countries, considering various social and economic factors. It draws from the World Gallup Poll, which assesses subjective perceptions of well-being. Additionally, I incorporated data on international health expenditure from the World Bank Group, which tracks healthcare spending as a percentage of GDP from 2000 to 2023. Pre-pandemic healthcare investment was of particular interest, as it may provide insight into how healthcare funding influenced both national happiness and public trust in government in the years following COVID-19. The following table outlines the main variables of interest.
+
+| Variable | Column Name | Description |
+|----------------------|-------------------|-------------------------------|
+| Country Name | country_name | Name of each country |
+| Happiness Measure | happiness_measure | Measure of happiness based on total factors (1-10) |
+| Log GDP per capita | log_GDP_per_capita | The Log GDP per capita for each country |
+| Average Health Expenditure (2014-2019) | pre_covid_avg_exp | Averaged health expenditure as a proportion of Log GDP between 2014-2019 (0-1) |
+| Health Expenditure (2019) | health_exp_2019 | Health expenditure as a proportion of Log GDP in 2019 (0-1) |
+| Corruption Perception | corruption_perception | Proportion of national perception of corruption present (0-1) |
+
+# Question
+
+-   To what extent did pre-pandemic healthcare investment influence national well-being in the post-pandemic period (2022)? Additionally, did healthcare expenditure impact public trust in government, and were there notable anomalies in these relationships?
+
+### Short Explanation of Data Adjustments
+
+This analysis primarily focuses on the health expenditure of countries before the COVID-19 pandemic (specifically from 2014 to 2019) and their happiness measures after major restrictions were lifted in 2022. To investigate this, I utilized data from the World Happiness Report (WHR), and extracted the data for each country from 2022 as this was the only year I needed. For health expenditure, I calculated the average from 2014 to 2019 to capture a country's typical allocation toward healthcare in the years leading up to the pandemic. By merging these datasets on `country_name`, I  finalized the main working dataset with only minor modifications to naming conventions and ordering.
+
+### Question Motivation
+
+I believe this is a compelling question because it examines the extent to which the pandemic influenced a country’s happiness and whether pre-pandemic healthcare funding played a role in that impact. Additionally, it considers whether this relationship affected public perception of the government. This analysis is valuable as it highlights how populations evaluate political efforts to mitigate potential crises and whether such actions influence overall happiness. I considered incorporating mortality rates from the [World Health Organization](https://data.who.int/dashboards/covid19/data); however, these rates are influenced by multiple factors, such as political responses and vaccination rates. Given their complexity, they seemed more likely to act as confounding variables rather than directly contributing to the analysis.
+
+
+### Satisfactory Answer
+
+In terms of a satisfactory answer, it would need to highlight whether or not happiness was significantly influenced by health expenditure, and furthermore if this had a positive or negative effect on government perception. Finally, it would also have to account for any outliers, and consider if there were specific circumstances that caused a different outcome for those countries.
+
+# Data Analysis
+
+To start addressing the research question, I first decided to look at the spread of happiness across the world using a choropleth map. This revealed a more general perspective and gave some insights into identifying regional trends, disparities, and potential anomalies in national happiness levels. By establishing a broad, data-driven view of global happiness, I could better contextualize the relationships between well-being, healthcare investment, and government trust, setting the stage for a more detailed analysis.
+
+In the map below, the 2022 happiness scores are displayed with darker shades (dark purple to black) indicating lower happiness levels and lighter shades (yellow to light orange) representing higher happiness levels. This data shows some important patterns in happiness measures and pinpoints which regions may stand out. This visualization helps highlight not only expected trends but also potential outliers, offering a basis for deeper analysis into what factors contribute to deviations from regional norms.
+
+::: {style="text-align: center;"}
+![](happiness_map.png){fig-align="center" width="600"}
+:::
+
+Looking at the graph, there are a few clear regional trends that emerge:
+
+1.  **Scandinavian Region** **Dominating Happiness Scores**
+    -   Countries like Finland, Sweden, and Norway have the highest global happiness scores indicating that government perception, social nets, and other relevant measures are positive leading to happy populations.
+2.  **Lower Happiness Scores in Parts of Africa and South Asia**
+    -   Countries in Africa and South Asia report happiness scores that are generally below the global median, most likely stemming from economic hardship, governmental instability, and limited healthcare leading to less happy populations.
+3.  **Generally Expected Trends Otherwise**
+    -   Among other countries, the distribution of happiness scores doesn't reveal any particularly striking outliers, especially without additional exploration of other variables.
+
+This graph is a good point to start at, as it makes it clear that there are regional differences among countries and that these need to be considered. Subsequently, I decided to categorize the countries through a number of different regions so that I could better analyze my question of whether or not health expenditure from before the pandemic affected overall happiness and government perception. Rather than grouping countries strictly by continent, I introduced additional regions, such as Scandinavia and the Middle East, due to their distinct trends.
+
+\newpage
+
+This led into the core of the analysis: looking at how health expenditure before the pandemic may have impacted happiness and government perception after the pandemic. To look at this I decided to look at how the average health expenditure compared to happiness scores and the perception of corruption within governments. I wanted to see if there was any correlation between governments investing more in their health funding and higher happiness scores or less perceived government corruption.
+
+::: {style="text-align: center;"}
+![](scatterplots.png)
+:::
+
+Although the correlations are not overwhelmingly strong, a clear trend emerges: countries allocating a higher proportion of GDP to healthcare generally report higher happiness scores and lower perceptions of governmental corruption. This pattern is especially evident in Scandinavian countries (brown on the graph), which cluster toward the upper end of happiness and the lower end of corruption perception. Conversely, countries in Africa and Asia tend to follow the opposite trend, reflecting the more limited healthcare resources typically available in these regions.
+
+However, not all countries follow this pattern consistently. Looking at the two countries who contribute the highest percentage of their GDP to health expenditure, we see that they manage to break this pattern in a way.
+
+```{r, include=TRUE, echo=FALSE}
+outlier_table
+```
+
+
+The United States who has the highest health expenditure among all the countries boasts a very high happiness score, however, considering its health expenditure it should be much higher based on the other countries. Conversely, despite Sierra Leone's high health expenditure, it has one of the lowest happiness scores. This prompted me to examine whether this trend holds across different levels of health expenditure, I categorized countries into three groups—Low, Medium, and High—based on healthcare investment. This approach provides a categorical comparison, making it easier to observe differences across distinct spending levels rather than relying solely on the scatterplots.
+
+Rather than using evenly spaced numerical intervals (e.g., (max - min) / 3), I grouped the countries into three evenly sized categories using quantiles. This decision was made to prevent extreme outliers, like the United States and Sierra Leone, from distorting the distribution. If fixed intervals had been used, the high-expenditure category would have been dominated by only a handful of extreme cases, with most countries falling into the lower categories. By using quantiles, the distribution is more balanced, allowing for a clearer comparison of corruption perception across different levels of health investment without being skewed by a few highly atypical cases.
+
+```{r, include=TRUE, eval=FALSE}
+whr_health_exp_data_final %>%
+  mutate(health_exp_category = case_when(
+    pre_covid_avg_exp <= 0.0557 ~ "Low",
+    pre_covid_avg_exp > 0.0557 & pre_covid_avg_exp <= 0.0763 ~ "Medium",
+    pre_covid_avg_exp > 0.0763 ~ "High"
+  )) %>% 
+  mutate(health_exp_category = factor(health_exp_category, 
+                                      levels = c("Low", "Medium", "High")))
+```
+
+Setting up the categories like this allowed me to have 35 countries in both the low and high categories and 34 in the medium category. Again, this ensured that one category wouldn't have only a couple of extreme values, while others would be densely packed with minimal variety. This balanced distribution allowed for more meaningful comparisons between groups, ensuring that trends observed within each category were not driven by a disproportionate number of similar countries. Additionally, it helped prevent overrepresentation of certain regions or economic conditions within a single category, making the analysis more reflective of broader global patterns.
+
+::: {style="text-align: center;"}
+![](corruption_boxplot.png)
+:::
+
+The boxplot demonstrates that the median perceived corruption in "Low" and "Medium" health expenditure countries is notably higher than in countries with high health expenditure allocations. This aligns with the broader trend observed in the scatterplots, where higher investment in healthcare tends to correspond with lower perceived corruption. However, looking more closely at the "High" expenditure category, we see that while the median corruption perception is lower, there is substantial variability—to the extent that its upper range surpasses the median of the "Low" category.
+
+This high variance suggests that simply allocating more resources to healthcare does not guarantee lower corruption perception. Some high-spending countries still exhibit high levels of perceived corruption, which could stem from inefficiencies in healthcare allocation, lack of transparency, or broader political and institutional challenges. Conversely, the presence of extreme outliers in the low and medium categories—countries that report lower-than-expected corruption perception despite spending less on healthcare—indicates that factors beyond health investment may shape public trust in government. The interplay between government efficiency, social policies, and institutional integrity likely plays a crucial role in whether higher health expenditure translates into stronger public trust or remains undermined by systemic issues.
+
+Given the substantial variability in corruption perception within high health expenditure countries, I conducted Principal Component Analysis (PCA) to explore the underlying factors driving these differences. The PCA allows for a multidimensional analysis, and helped identify the key contributors to variation among high-expenditure nations. Out of the four components, I looked at the cumulative variance that was captured by each one to ensure I included components that accounted for about 75-80% of the variance as these would be the most influential.
+
+```{r, include=TRUE, eval=FALSE}
+tibble(pc = 1:length(whr_pca$sdev),
+                  eval = whr_pca$sdev^2) %>%
+  mutate(var_explained = eval / sum(eval),
+         cum_var_explained = cumsum(var_explained))
+```
+
+Running this indicated that the first two components account for 83.7% of the variance, so I honed in on these to explore the most influential variables within the "High" spenders of health expenditure.
+
+
+::: {style="text-align: center;"}
+![](pca_loadings.png)
+:::
+
+The first principal component (PC1) captures the contrast between corruption perception and national well-being. Countries with positive loadings on PC1 exhibit higher perceived corruption, while those with negative loadings have higher GDP per capita and greater happiness. The slight positive loading of pre-COVID health expenditure on PC1 suggests that higher healthcare investment is weakly associated with increased corruption perception, implying that spending alone does not directly translate into greater public trust. Instead, corruption perception and economic strength are the most defining factors, with healthcare investment playing a more marginal role.
+
+The second principal component (PC2) highlights differences in how health expenditure translates into national outcomes. Countries with higher healthcare investment load negatively on PC2, while those with greater GDP per capita and happiness score positively. This suggests that some high spenders efficiently convert their healthcare funding into economic prosperity and well-being, while others do not experience the same level of return. Governance quality likely determines whether healthcare investment reinforces economic and social well-being or remains inefficient.
+
+The PCA results align with the scatterplot and boxplot findings: while healthcare investment is linked to public trust in some cases, it is not a universal determinant of governance perception. Some high-expenditure countries still struggle with high corruption perception, while others successfully translate their investment into greater economic stability and well-being. This suggests that effective governance, transparency, and institutional integrity are essential in ensuring that healthcare investment fosters public trust.
+
+# Summary of Findings
+
+This analysis examined the extent to which pre-pandemic healthcare investment influenced national well-being and public trust in government in 2022. The results indicate that higher health expenditure is generally associated with greater happiness and lower corruption perception, but this relationship is not consistent across all countries and is strongly influenced by governance and economic factors.
+
+- Happiness and Health Expenditure: Countries with higher healthcare investment generally reported greater happiness, but this was not a universal trend. Outliers like the United States and Sierra Leone, despite high spending, exhibited lower-than-expected happiness, suggesting that health expenditure alone does not determine well-being.
+
+- Corruption Perception and Health Expenditure: While higher health expenditure was linked to lower perceived corruption, substantial variation within the high-expenditure group suggests that spending alone does not ensure public trust. Institutional factors, such as government transparency and resource allocation efficiency, appear to play a crucial role.
+
+- Variability Among High-Expenditure Countries: Principal Component Analysis (PCA) showed that corruption perception was the strongest factor differentiating high-spending nations, with GDP per capita and happiness negatively associated with it. Pre-pandemic health expenditure played a smaller role, suggesting that governance and economic strength had a greater impact on public trust than healthcare investment alone. While some countries effectively translated spending into prosperity and confidence in government, others continued to struggle with high corruption perception despite significant investment.
+
+### Limitations and Shortcomings
+
+- Correlation vs. Causation: The findings suggest associations but do not establish causality. Future research could examine pre-pandemic trends in healthcare expenditure across groups and analyze how these changes evolved over time. Looking at a larger time period might help display trends over time, instead of looking at more select range.
+
+- Additional Influencing Factors: Other variables such as education, inequality, and political stability may further explain differences in happiness and corruption perception. Unfortunately, the WHR did not capture all potential underlying factors, so looking at additional data that had additional variables would be helpful here.
+
+- Regional and Cultural Differences: Public trust and happiness may be influenced by cultural norms and political structures. Future studies could explore region-specific models to better understand these dynamics.
+
+### Conclusion
+
+While pre-pandemic healthcare investment contributed to post-pandemic national well-being and trust in government, its effectiveness was contingent on economic stability and governance quality. Countries with strong institutions and transparent governance saw greater returns on their healthcare investment, while those with weaker institutions continued to face high corruption perception despite high spending levels. Future research should explore long-term policy impacts and broader socio-political influences on well-being and governance trust.
+
